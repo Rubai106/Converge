@@ -9,7 +9,17 @@
     <a href="#live-switch-and-ai-setup">Live integration</a> ·
     <a href="#security-and-deployment-readiness">Security & deployment</a>
   </p>
+  <p>
+    <a href="https://github.com/Rubai106/Converge/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Rubai106/Converge/actions/workflows/ci.yml/badge.svg"></a>
+    <img alt="Node 22+" src="https://img.shields.io/badge/node-%3E%3D22-339933">
+    <img alt="Zero production dependencies" src="https://img.shields.io/badge/production%20deps-0-blue">
+    <img alt="License Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-green">
+  </p>
 </div>
+
+![CONVERGE dashboard — seeded fictional demo cases, SIMULATED-STUB mode](docs/screenshots/dashboard.png)
+
+> **Status:** working product, free-hosting ready ([Deploy](#deploy-free-on-render)). The seeded cases above are fictional demo data and are labelled as such in the UI; every money figure is computed by the deterministic engine from case inputs, never invented by an LLM. Without a Switch server configured the app runs the labelled **SIMULATED-STUB**; the real Mattermost path is **REAL-SWITCH** (see [Live integration](#live-switch-and-ai-setup)).
 
 ---
 
@@ -149,7 +159,7 @@ flowchart TB
 - **Collaboration:** Switch Core and its Mattermost bridge, with Mattermost as the chat interface.
 - **AI:** provider-independent adapter for OpenAI and OpenAI-compatible chat-completion APIs. Cloudflare Workers AI can be configured through its OpenAI-compatible endpoint.
 - **Persistence:** JSON files for the CONVERGE app's case, draft, and reply records. The Switch deployment has its own database and storage requirements.
-- **Testing:** Node's built-in test runner, Playwright, and axe-core.
+- **Testing:** Node's built-in test runner, Playwright, and axe-core. Playwright and axe-core are each a development dependency only — the running server uses Node built-ins alone.
 
 ## Run locally
 
@@ -162,8 +172,8 @@ flowchart TB
 ### Install and start the app
 
 ~~~bash
-git clone https://github.com/Rubai106/accordweave.git
-cd accordweave
+git clone https://github.com/Rubai106/Converge.git
+cd Converge
 npm ci
 
 # Start the web app
@@ -209,6 +219,28 @@ The test suite uses isolated temporary case data. It does not need a live Switch
 With SWITCH_BASE_URL unset, the app runs in **SIMULATED-STUB** mode. The room transcript is a labelled local simulation, not a real Mattermost room. This mode is useful for exploring the interface and running the app without a Switch deployment.
 
 A missing LLM configuration is also explicit: the agent runtime does not produce live-model drafts or replies without a configured provider. The mock provider is for tests and explicit local development only; mock output must never be described as live AI output.
+
+## Deploy free on Render
+
+CONVERGE is a stateful Node server (JSON file store), so it belongs on a
+long-running host, not a serverless platform: **Render's free web service**
+fits, Vercel serverless does not (no persistent process/filesystem).
+
+1. Render dashboard → **New → Blueprint** → select this repo. `render.yaml`
+   provisions a free web service (`HOST=0.0.0.0`, health check `/healthz`,
+   no build step — zero production dependencies). No card required.
+2. Deploy. The app boots in labelled **SIMULATED-STUB** mode with seeded
+   fictional demo cases.
+3. Optional: set `SWITCH_BASE_URL` / `SWITCH_API_KEY` / `SWITCH_AGENT_ID`
+   and `CONVERGE_LLM_*` in the Render dashboard (never in git) to enable
+   the real Switch and AI paths.
+
+**Honest free-tier limits:** the instance sleeps after ~15 minutes idle
+(first request wakes it, slowly), and the `data/` JSON store is ephemeral —
+visitor changes reset on redeploy/restart and demo cases re-seed. Durable
+multi-user hosting needs a real database and authenticated accounts; the
+current session model is a demo session, not user login.
+
 
 ## Live Switch and AI setup
 

@@ -19,6 +19,9 @@ import { probeHealth, getOps, callOp, withRoomConnection, switchTimelineToMessag
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 3000);
+// Bind host: loopback by default (local-only). Hosted deploys (Render)
+// set HOST=0.0.0.0 so the platform router can reach the process.
+const HOST = process.env.HOST || '127.0.0.1';
 const SWITCH_BASE_URL = process.env.SWITCH_BASE_URL || '';
 const SWITCH_API_KEY = process.env.SWITCH_API_KEY || '';
 const SWITCH_AGENT_ID = process.env.SWITCH_AGENT_ID || '';
@@ -204,6 +207,10 @@ function allowedOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return null;
   if (origin === `http://localhost:${PORT}` || origin === `http://127.0.0.1:${PORT}`) return origin;
+  // Hosted same-origin: the Origin's host matches the Host header this
+  // request arrived on (e.g. https://converge.onrender.com). Cross-site
+  // origins still fail this check.
+  try { if (new URL(origin).host === req.headers.host) return origin; } catch { /* malformed Origin */ }
   return false;
 }
 function applyCorsHeaders(req, res) {
@@ -295,6 +302,10 @@ const server = createServer(async (req, res) => {
       return res.end();
     }
     applyCorsHeaders(req, res);
+    // Public health probe for the hosting platform (no session, no data).
+    if (url.pathname === '/healthz' && req.method === 'GET') {
+      return send(res, 200, { ok: true, switchMode: SWITCH_MODE });
+    }
     // Same-origin policy for state-changing requests: a present Origin
     // outside this server's own origin is refused outright (the
     // X-Converge-Session header already forces a preflight for browsers,
@@ -930,7 +941,7 @@ const server = createServer(async (req, res) => {
 });
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('server.js')) {
-  // SECURITY: loopback only — the app, like the Switch stack, is local-only.
-  server.listen(PORT, '127.0.0.1', () => console.log(`CONVERGE on http://localhost:${PORT} — Switch mode: ${SWITCH_MODE}`));
+  // Loopback by default; HOST=0.0.0.0 only on a hosted deploy.
+  server.listen(PORT, HOST, () => console.log(`CONVERGE on http://${HOST}:${PORT} — Switch mode: ${SWITCH_MODE}`));
 }
 export { server, nextHaggleId };

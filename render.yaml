@@ -1,0 +1,21 @@
+# CONVERGE on Render (free tier, no card). Blueprint: New > Blueprint > this repo.
+# The server has zero production dependencies; state is JSON files under
+# data/, which is EPHEMERAL on the free tier — seeded demo cases re-create
+# on boot and visitor changes reset on redeploy/restart. That is the
+# honest free-hosting trade-off; see README "Deploy (free)".
+services:
+  - type: web
+    name: converge
+    runtime: node
+    plan: free
+    buildCommand: echo "no build step - zero production dependencies"
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: NODE_VERSION
+        value: "22"
+      # SWITCH_* and CONVERGE_LLM_* intentionally unset: the hosted demo
+      # runs the labelled SIMULATED-STUB. Set them in the Render dashboard
+      # (never in this file) to enable the real Switch/AI paths.
