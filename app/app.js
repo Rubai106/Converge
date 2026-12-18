@@ -320,6 +320,7 @@ const WIZARD_UNITS = ['fl oz', 'oz', 'lb', 'kg', 'g', 'L', 'ml', 'each', 'servin
 const WIZARD_STEPS = ['Supplier & ingredient', 'Prices & quantity', 'Menu & volume', 'Your mandate', 'Review & create'];
 const WIZARD_FIELD_STEP = { supplier: 1, ingredient: 1, recipe: 1, oldPrice: 2, newPrice: 2, unit: 2, qtyPerServing: 2, menuPrice: 3, otherIngredientsCostPerServing: 3, monthlySales: 3, targetFoodCostPct: 3, targetPrice: 4, maxApprovedPrice: 4, evidenceSource: 5 };
 let wizard = null;
+let simpleCreate = null; // { workflow: 'COURT'|'CORRECTION', error, creating }
 function newWizard() {
   return { step: 1, values: { supplier: '', ingredient: '', recipe: '', oldPrice: '', newPrice: '', unit: 'fl oz', qtyPerServing: '', menuPrice: '', otherIngredientsCostPerServing: '', monthlySales: '', targetFoodCostPct: '30', targetPrice: '', maxApprovedPrice: '', evidenceSource: '' }, errors: {}, preview: null, previewError: null, previewLoading: false, createError: null, creating: false, acknowledged: false };
 }
@@ -873,7 +874,7 @@ function renderDashboard() {
   $('#view').innerHTML = `
     <h1 class="section-title">Overview</h1>
     <p class="section-sub">One shared decision engine across HAGGLE, COURT and CORRECTION. Humans approve; the engine proposes, calculates and investigates.</p>
-    <p><button class="btn" id="new-case-btn">+ New supplier case</button></p>
+    <p><button class="btn" id="new-case-btn">+ New supplier case</button> <button class="ghost-btn" id="new-court-btn">+ New recipe court</button> <button class="ghost-btn" id="new-correction-btn">+ New correction case</button></p>
     <div class="kpis" role="group" aria-label="Key figures">
       <div class="kpi"><small>Active cases</small><b>${k.active}</b><div class="kpi-note">${cases.length} total cases${k.qaExcluded ? ` · ${k.qaExcluded} QA ${k.qaExcluded === 1 ? 'copy' : 'copies'} excluded` : ''}</div></div>
       <div class="kpi${k.awaiting > 0 ? ' kpi-attention' : ''}"><small>Awaiting approval</small><b>${k.awaiting}</b><div class="kpi-note">human decision required</div></div>
@@ -902,6 +903,8 @@ function renderDashboard() {
       <p class="small muted mt-8">Derived from case records (proposals, approvals, audit events) — not a live feed.</p>
     </section>`;
   $('#new-case-btn').addEventListener('click', openWizard);
+  $('#new-court-btn').addEventListener('click', () => openSimpleCreate('COURT'));
+  $('#new-correction-btn').addEventListener('click', () => openSimpleCreate('CORRECTION'));
   bindCaseRows($('#view'));
 }
 function activityFeed() {
@@ -957,7 +960,7 @@ function renderCasesView() {
   $('#view').innerHTML = `
     <h1 class="section-title">Active Cases</h1>
     <p class="section-sub">${cases.filter(isActive).length} active of ${cases.length} total. Click a row to open the case workspace.</p>
-    <p><button class="btn" id="new-case-btn">+ New supplier case</button></p>
+    <p><button class="btn" id="new-case-btn">+ New supplier case</button> <button class="ghost-btn" id="new-court-btn">+ New recipe court</button> <button class="ghost-btn" id="new-correction-btn">+ New correction case</button></p>
     <div class="filter-row" role="group" aria-label="Filter cases by stage">
       ${chips.map(([v, label]) => `<button class="ghost-btn btn-sm ${casesStatusFilter === v ? 'is-active' : ''}" data-cases-filter="${v}" aria-pressed="${casesStatusFilter === v}">${label}</button>`).join('')}
     </div>
@@ -968,6 +971,8 @@ function renderCasesView() {
       <tbody>${casesTableRows(list) || `<tr><td colspan="6" class="empty">No cases match.</td></tr>`}</tbody>
     </table></div></section>`;
   $('#new-case-btn').addEventListener('click', openWizard);
+  $('#new-court-btn').addEventListener('click', () => openSimpleCreate('COURT'));
+  $('#new-correction-btn').addEventListener('click', () => openSimpleCreate('CORRECTION'));
   $$('[data-cases-filter]', $('#view')).forEach((b) => b.addEventListener('click', () => { casesStatusFilter = b.dataset.casesFilter; renderCasesView(); }));
   bindCaseRows($('#view'));
 }
@@ -1088,10 +1093,96 @@ function renderSettingsView() {
 
 // ---------- guided HAGGLE case creation wizard ----------
 function openWizard() {
+  simpleCreate = null;
   wizard = newWizard();
   setView('create');
 }
-function cancelWizard() { wizard = null; setView('overview'); }
+function cancelWizard() { wizard = null; simpleCreate = null; setView('overview'); }
+// COURT / CORRECTION creation — one honest form each, posting to the
+// same POST /api/cases the HAGGLE wizard uses (workflow field picks
+// the validator). Nothing is seeded or faked: readers, versions,
+// transcript and evidence are exactly what the user typed, and filed
+// evidence starts Unverified on the server.
+function openSimpleCreate(workflow) {
+  wizard = null;
+  simpleCreate = { workflow, error: null, creating: false };
+  setView('create');
+}
+function parseIngredients(text) {
+  const out = {};
+  for (const line of String(text || '').split('\n')) {
+    const m = line.match(/^\s*([^:]+):\s*(.+)$/);
+    if (m) out[m[1].trim()] = m[2].trim();
+  }
+  return out;
+}
+function renderSimpleCreate() {
+  const court = simpleCreate.workflow === 'COURT';
+  setBreadcrumb('');
+  const fields = court ? `
+      <label class="field-full">Case title <input type="text" id="sc-title" required placeholder="e.g. Grandma's biryani — which version is canonical?" autocomplete="off"></label>
+      <label class="field-full">Blind readers — comma-separated names <input type="text" id="sc-readers" required placeholder="e.g. Reader A, Reader B, Reader C" autocomplete="off"></label>
+      <label>Version 1 author <input type="text" id="sc-author1" required placeholder="e.g. Amma" autocomplete="off"></label>
+      <label>Version 2 author <input type="text" id="sc-author2" required placeholder="e.g. Khala" autocomplete="off"></label>
+      <label class="field-full">Version 1 ingredients — one per line, “name: amount” <textarea id="sc-ingredients1" rows="3" required placeholder="salt: a pinch&#10;fat: ghee"></textarea></label>
+      <label class="field-full">Version 2 ingredients — one per line, “name: amount” <textarea id="sc-ingredients2" rows="3" required placeholder="salt: 1 tsp&#10;fat: mustard oil"></textarea></label>
+      <p class="small muted field-full">Versions become coded samples (S1, S2). The mapping stays blind until every reader has rated every sample. More versions can be added in the case before the first rating.</p>`
+    : `
+      <label class="field-full">Case title <input type="text" id="sc-title" required placeholder="e.g. Episode 4 — interview correction review" autocomplete="off"></label>
+      <label>Guest name <input type="text" id="sc-guest" required placeholder="e.g. Dr Rahman" autocomplete="off"></label>
+      <label>Host name (optional) <input type="text" id="sc-host" placeholder="Host" autocomplete="off"></label>
+      <label class="field-full">Transcript — the guest's words, preserved verbatim <textarea id="sc-transcript" rows="5" required placeholder="Paste the transcript sentences to review…"></textarea></label>
+      <label>Evidence source (optional) <input type="text" id="sc-evidence-source" placeholder="e.g. Lab page URL or paper title" autocomplete="off"></label>
+      <label>Evidence note (optional) <input type="text" id="sc-evidence-note" placeholder="What the source says" autocomplete="off"></label>
+      <p class="small muted field-full">Claims are extracted by rule (numbers, years, titles, verifiable verbs) — this is not independent fact-checking. Evidence you file starts Unverified; a human verifies it in the Evidence tab.</p>`;
+  $('#view').innerHTML = `
+    <h1 class="section-title">New ${court ? 'recipe court' : 'correction'} case</h1>
+    <p class="section-sub">${court ? 'COURT — compare competing recipe versions through coded blind ratings; a human adopts the canonical version.' : 'CORRECTION — organise transcript claims against supplied evidence; a human decides each claim.'} Nothing is saved until you press “Create case”.</p>
+    <section class="panel" aria-labelledby="sc-h">
+      <h2 id="sc-h">${court ? 'COURT' : 'CORRECTION'} case details</h2>
+      <form class="rating-form" id="simple-create-form" novalidate>
+        ${fields}
+        ${simpleCreate.error ? `<p class="inline-error field-full" role="alert">${esc(simpleCreate.error)}</p>` : ''}
+        <p class="field-full"><button class="btn" type="submit" id="sc-create" ${simpleCreate.creating ? 'disabled' : ''}>Create case</button>
+        <button class="ghost-btn" type="button" id="sc-cancel">Cancel</button></p>
+      </form>
+    </section>`;
+  $('#sc-cancel').addEventListener('click', cancelWizard);
+  $('#simple-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = (id) => ($('#' + id)?.value || '').trim();
+    let payload;
+    if (court) {
+      payload = {
+        workflow: 'COURT', title: val('sc-title'), readers: val('sc-readers'),
+        versions: [
+          { author: val('sc-author1'), ingredients: parseIngredients(val('sc-ingredients1')) },
+          { author: val('sc-author2'), ingredients: parseIngredients(val('sc-ingredients2')) },
+        ],
+      };
+    } else {
+      payload = { workflow: 'CORRECTION', title: val('sc-title'), guestName: val('sc-guest'), hostName: val('sc-host'), transcript: val('sc-transcript') };
+      if (val('sc-evidence-source')) payload.evidence = [{ source: val('sc-evidence-source'), note: val('sc-evidence-note') }];
+    }
+    const sc = simpleCreate;
+    sc.creating = true; sc.error = null;
+    try {
+      const created = await api('/api/cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      if (simpleCreate !== sc) return;
+      cases.push(created);
+      // No details[] cache entry: the create response is the blind/
+      // summary view, so openCase fetches the full detail (conflicts,
+      // claims) from the server instead of rendering a partial case.
+      $('#nav-case-count').textContent = String(cases.filter(isActive).length);
+      simpleCreate = null;
+      openCase(created.id);
+    } catch (err) {
+      if (simpleCreate !== sc) return;
+      sc.creating = false; sc.error = err.message;
+      renderSimpleCreate();
+    }
+  });
+}
 function wizardFieldError(field) {
   const msg = wizard.errors[field];
   return msg ? `<span class="inline-error" role="alert">${esc(msg)}</span>` : '';
@@ -1170,6 +1261,7 @@ function wizardReviewStep() {
     <label>Evidence source (optional) <input type="text" id="wz-evidenceSource" value="${esc(v.evidenceSource)}" placeholder="Where the price information came from — e.g. DairyCo invoice" autocomplete="off">${wizardFieldError('evidenceSource')}</label>`;
 }
 function renderCreateWizard() {
+  if (simpleCreate) { renderSimpleCreate(); return; }
   if (!wizard) wizard = newWizard();
   setBreadcrumb('<a href="#/cases">Cases</a><span class="crumb-sep">/</span>New supplier case');
   const stepper = WIZARD_STEPS.map((s, i) => {
@@ -1336,6 +1428,7 @@ function renderCase() {
         <label class="visually-hidden" for="move-select">Move case to</label>
         <select id="move-select">${moveOptions(c.state).map((t) => `<option value="${t}">${esc(moveLabel(t, c.state))}</option>`).join('') || '<option value="">No moves available</option>'}</select>
         <button class="ghost-btn" id="move-btn" ${moveOptions(c.state).length ? '' : 'disabled'}>Move</button>
+        <a class="ghost-btn" href="/api/cases/${esc(c.id)}/export" download>Export JSON</a>
         <button class="ghost-btn" id="back-btn">← All cases</button>
       </div>
     </div>
@@ -2082,8 +2175,17 @@ function evidenceTab(c) {
     <div class="table-wrap"><table>
       <caption>Every item has a source and a status; citations link claims to evidence.</caption>
       <thead><tr><th scope="col">ID</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Note</th></tr></thead>
-      <tbody>${items.map((e) => `<tr id="ev-${esc(e.id)}"><td><span class="tag-ev">[${esc(e.id)}]</span></td><td>${esc(e.type)}</td><td>${esc(e.source)}</td><td>${esc(e.status)}</td><td class="muted">${esc(e.note || '')}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">No evidence filed for this case.</td></tr>`}</tbody></table></div>
+      <tbody>${items.map((e) => `<tr id="ev-${esc(e.id)}"><td><span class="tag-ev">[${esc(e.id)}]</span></td><td>${esc(e.type)}</td><td>${esc(e.source)}</td><td>${esc(e.status)}${e.status !== 'Verified' ? ` <button class="ghost-btn btn-sm" type="button" data-evidence-verify="${esc(e.id)}">Verify</button>` : ''}</td><td class="muted">${esc(e.note || '')}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">No evidence filed for this case.</td></tr>`}</tbody></table></div>
     <p class="small muted mt-8">Clicking a citation <span class="tag-ev">[E1]</span> in Analysis or Negotiation highlights the evidence it rests on.</p>
+    <h3>File evidence</h3>
+    <form class="rating-form" id="evidence-form">
+      <label>Type <select id="evidence-type"><option value="source">source</option><option value="invoice">invoice</option><option value="recipe">recipe</option><option value="photo">photo</option><option value="document">document</option><option value="link">link</option><option value="note">note</option></select></label>
+      <label>Source <input type="text" id="evidence-source" required placeholder="e.g. DairyCo invoice, lab page, paper title" autocomplete="off"></label>
+      <label class="field-full">Note (optional) <input type="text" id="evidence-note" placeholder="What this evidence shows" autocomplete="off"></label>
+      <p class="inline-error" id="evidence-error" role="alert" hidden></p>
+      <button class="btn btn-sm" type="submit">File evidence</button>
+    </form>
+    <p class="small muted mt-8">Filed evidence starts <strong>Unverified</strong> — filing is not verification. A human verifies it with the Verify button; both acts are recorded in the audit trail.</p>
   </section>`;
 }
 function auditTab(c) {
@@ -2320,6 +2422,21 @@ function bindCaseEvents(c) {
     try { await transition(c.id, 'COMPLETED'); } catch (e) { showCaseError(e.message); }
   });
   $$('[data-room-btn]', $('#view')).forEach((b) => b.addEventListener('click', () => openRoom(c.id)));
+  const evForm = $('#evidence-form');
+  if (evForm) evForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('#evidence-error');
+    try {
+      await api(`/api/cases/${c.id}/evidence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: $('#evidence-type').value, source: $('#evidence-source').value, note: $('#evidence-note').value }) });
+      await reloadCase(c); renderCase();
+    } catch (err) { if (errEl) { errEl.textContent = err.message; errEl.hidden = false; } }
+  });
+  $$('[data-evidence-verify]', $('#view')).forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/cases/${c.id}/evidence/${b.dataset.evidenceVerify}/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      await reloadCase(c); renderCase();
+    } catch (e) { showCaseError(e.message); }
+  }));
   $$('[data-verify]', $('#view')).forEach((b) => b.addEventListener('click', async () => {
     try {
       await api('/api/correction/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ caseId: c.id, id: b.dataset.verify, status: 'Verified' }) });

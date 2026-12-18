@@ -10,16 +10,13 @@
     <a href="#security-and-deployment-readiness">Security & deployment</a>
   </p>
   <p>
-    <a href="https://github.com/Rubai106/Converge/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Rubai106/Converge/actions/workflows/ci.yml/badge.svg"></a>
     <img alt="Node 22+" src="https://img.shields.io/badge/node-%3E%3D22-339933">
     <img alt="Zero production dependencies" src="https://img.shields.io/badge/production%20deps-0-blue">
     <img alt="License Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-green">
   </p>
 </div>
 
-![CONVERGE dashboard — seeded fictional demo cases, SIMULATED-STUB mode](docs/screenshots/dashboard.png)
-
-> **Status:** working product, free-hosting ready ([Deploy](#deploy-free-on-render)). The seeded cases above are fictional demo data and are labelled as such in the UI; every money figure is computed by the deterministic engine from case inputs, never invented by an LLM. Without a Switch server configured the app runs the labelled **SIMULATED-STUB**; the real Mattermost path is **REAL-SWITCH** (see [Live integration](#live-switch-and-ai-setup)).
+> **Status:** working product, free-hosting ready ([Deploy](#deploy-free-on-render)). All three workflows can be created in the app (New supplier case / New recipe court / New correction case), evidence can be filed and verified in each case, and any case record can be exported as JSON. The three seeded cases are fictional demo data and are labelled as such in the UI; every money figure is computed by the deterministic engine from case inputs, never invented by an LLM. Without a Switch server configured the app runs the labelled **SIMULATED-STUB**; the real Mattermost path is **REAL-SWITCH** (see [Live integration](#live-switch-and-ai-setup)).
 
 ---
 
@@ -53,6 +50,7 @@ A supplier price increase can quietly erode a restaurant's margin. HAGGLE turns 
 - Calculate cost per serving, food-cost percentage, gross margin, monthly and annual impact, and the maximum sustainable supplier price.
 - Compare negotiation strategies using the same deterministic financial engine.
 - Submit a specific proposal for approval. The owner approves or rejects it; the AI cannot approve it.
+- Create your own case with the guided wizard; file and verify evidence in the case workspace.
 
 **Illustrative demo scenario:** heavy cream rises from $0.16 to $0.24 per fl oz. At six fl oz per Alfredo serving, the increase adds $0.48 per serving and $76.80 per month at 160 servings. A $0.18 counter-proposal would leave food cost at 29.38% and save $57.60 per month compared with $0.24. At a 30% food-cost target, the maximum sustainable price is approximately $0.1967 per fl oz.
 
@@ -66,6 +64,7 @@ COURT helps a group compare versions of the same recipe without letting the loud
 - Rate coded samples without revealing the sample-to-recipe mapping before the tally is complete.
 - Review reader-level scores, aggregate results, and disagreement.
 - Let a human adopt the canonical version while preserving the alternatives and recorded dissent.
+- Create your own court: name the blind readers and the competing versions (more versions can be added before the first rating).
 
 The seeded demonstration contains three recipe versions, three demo readers, and nine ratings. The panel illustrates a deliberation process; it is **not a statistically representative study**.
 
@@ -78,6 +77,7 @@ CORRECTION supports a transparent process when a guest challenges a statement in
 - Link claims to evidence supplied with the case.
 - Record a guest challenge and an assessment for human review.
 - Preserve the original claim while a human decides whether it is Verified, Corrected, Clarified, Disputed, or Unresolved.
+- Create your own case from a pasted transcript and supplied evidence; filed evidence starts Unverified until a human verifies it.
 
 CORRECTION is not an independent fact-checking service. Claim extraction is rule-based, evidence must be supplied, and a human remains responsible for editorial decisions.
 
@@ -308,9 +308,9 @@ This design is suitable for a local or single-instance demonstration. It is **no
 
 ## Security and deployment readiness
 
-**The repository is not currently ready to be exposed as an unrestricted public service.** The local demo has deliberate constraints that must be addressed before a public cloud deployment:
+**Treat a hosted instance as a public demo, not a private multi-user service.** The constraints below are deliberate and documented, not hidden:
 
-- The server binds to 127.0.0.1 and the current origin/CORS policy is restricted to local origins.
+- The server binds to 127.0.0.1 by default; hosted deploys set `HOST=0.0.0.0` (see `render.yaml`). The origin policy only ever allows this server's own origin.
 - POST /api/session issues a single fixed demo identity (Mara · Owner). This is a demonstration session, not user authentication, multi-user identity, or role-based access control.
 - The app's JSON file store is single-instance storage, not a horizontally scalable production database.
 - Switch agent credentials and LLM API keys must be provided through a secure environment or secret manager and must never be committed.
@@ -333,13 +333,15 @@ The app's safeguards and workflows can be tested, but the seed data should not b
 ## Repository guide
 
 ~~~text
-accordweave/
+Converge/
 ├── app/                 # Browser application
 ├── server/              # API, decision engine, Switch client, AI runtime
 ├── tests/               # Automated tests
 ├── docs/                # Architecture, setup, security, and research notes
 ├── submission/          # Demo scripts, setup notes, and submission material
 ├── .env.example         # Variable names and empty example values
+├── render.yaml          # Free-tier Render blueprint
+├── LICENSE              # Apache-2.0
 ├── package.json
 └── README.md
 ~~~

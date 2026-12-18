@@ -76,19 +76,103 @@ const HAGGLE_NUMERIC_RANGES = {
 
 const slugify = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
-function nextHaggleId(d) {
-  // Padded sequence, collision-safe: when no HAG-* id parses, max
-  // stays 0 and the first id is HAG-001 (no Date.now() fallback —
+function nextCaseId(d, prefix) {
+  // Padded sequence, collision-safe: when no <prefix>-* id parses, max
+  // stays 0 and the first id is <prefix>-001 (no Date.now() fallback —
   // two creations in the same millisecond must never collide).
+  const re = new RegExp(`^${prefix}-(\\d+)$`);
   let max = 0;
   for (const c of d.cases) {
-    const m = /^HAG-(\d+)$/.exec(c.id || '');
+    const m = re.exec(c.id || '');
     if (m) { max = Math.max(max, Number(m[1])); }
   }
   let n = max + 1;
-  let id = `HAG-${String(n).padStart(3, '0')}`;
-  while (d.cases.some((c) => c.id === id)) { n += 1; id = `HAG-${String(n).padStart(3, '0')}`; }
+  let id = `${prefix}-${String(n).padStart(3, '0')}`;
+  while (d.cases.some((c) => c.id === id)) { n += 1; id = `${prefix}-${String(n).padStart(3, '0')}`; }
   return id;
+}
+function nextHaggleId(d) { return nextCaseId(d, 'HAG'); }
+
+// ---------- COURT / CORRECTION case creation ----------
+// Until this pass only HAGGLE cases could be created; COURT and
+// CORRECTION existed solely as seeded demo cases, so a real group or
+// editorial team could not start their own case. These validators
+// mirror the seeded shapes (store.js) so every existing view, tally,
+// claim and blindness rule works on user-created cases unchanged.
+// User-created cases are demo:false — only the seeds are demo data.
+function reqString(body, field, max = 300) {
+  const v = typeof body[field] === 'string' ? body[field].trim() : '';
+  if (!v) throw new Error(`${field} must be a non-empty string.`);
+  if (v.length > max) throw new Error(`${field} must be at most ${max} characters.`);
+  return v;
+}
+function optString(body, field, max = 300) {
+  if (body[field] === undefined || body[field] === null) return '';
+  if (typeof body[field] !== 'string') throw new Error(`${field} must be a string.`);
+  const v = body[field].trim();
+  if (v.length > max) throw new Error(`${field} must be at most ${max} characters.`);
+  return v;
+}
+const EVIDENCE_TYPES = ['source', 'invoice', 'recipe', 'photo', 'document', 'link', 'note'];
+function validateEvidenceItem(raw, i) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`evidence[${i}] must be an object.`);
+  const source = reqString(raw, 'source', 500);
+  const type = raw.type === undefined ? 'source' : raw.type;
+  if (!EVIDENCE_TYPES.includes(type)) throw new Error(`evidence[${i}].type must be one of: ${EVIDENCE_TYPES.join(', ')}.`);
+  // Filed evidence starts Unverified, always: a creator cannot mark
+  // their own evidence Verified at filing time. A human verifies it
+  // afterwards through POST /api/cases/:id/evidence/:eid/verify.
+  return { type, source, status: 'Unverified', note: optString(raw, 'note', 1000) };
+}
+function validateEvidenceList(body) {
+  if (body.evidence === undefined || body.evidence === null) return [];
+  if (!Array.isArray(body.evidence) || body.evidence.length > 20) throw new Error('evidence must be an array of at most 20 items.');
+  return body.evidence.map((e, i) => ({ id: `E${i + 1}`, ...validateEvidenceItem(e, i) }));
+}
+function validateCourtCreation(body) {
+  const title = reqString(body, 'title');
+  let readers = body.readers;
+  if (typeof readers === 'string') readers = readers.split(',').map((r) => r.trim()).filter(Boolean);
+  if (!Array.isArray(readers) || readers.length < 1 || readers.length > 12
+    || readers.some((r) => typeof r !== 'string' || !r.trim() || r.trim().length > 80)) {
+    throw new Error('readers must be 1-12 non-empty names (array or comma-separated string).');
+  }
+  readers = readers.map((r) => r.trim());
+  if (new Set(readers).size !== readers.length) throw new Error('readers must be unique — each reader rates under their own name.');
+  const rawVersions = body.versions === undefined || body.versions === null ? [] : body.versions;
+  if (!Array.isArray(rawVersions) || rawVersions.length > 12) throw new Error('versions must be an array of at most 12 items.');
+  const versions = [];
+  const usedIds = new Set();
+  rawVersions.forEach((raw, i) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`versions[${i}] must be an object.`);
+    const author = reqString(raw, 'author', 120);
+    if (!raw.ingredients || typeof raw.ingredients !== 'object' || Array.isArray(raw.ingredients)
+      || !Object.keys(raw.ingredients).length || Object.keys(raw.ingredients).length > 40) {
+      throw new Error(`versions[${i}].ingredients must be a non-empty object of ingredient to amount.`);
+    }
+    for (const [k, v] of Object.entries(raw.ingredients)) {
+      if (typeof v !== 'string' || !v.trim()) throw new Error(`versions[${i}].ingredients.${k} must be a non-empty string.`);
+    }
+    if (raw.steps !== undefined && raw.steps !== null
+      && (!Array.isArray(raw.steps) || raw.steps.some((x) => typeof x !== 'string' || !x.trim()))) {
+      throw new Error(`versions[${i}].steps must be an array of non-empty strings.`);
+    }
+    let base = slugify(author) || `version-${i + 1}`;
+    let id = base; let n = 2;
+    while (usedIds.has(id)) { id = `${base}-${n}`; n += 1; }
+    usedIds.add(id);
+    const version = { id, author, ingredients: raw.ingredients };
+    if (raw.steps?.length) version.steps = raw.steps;
+    versions.push(version);
+  });
+  return { title, readers, versions, evidence: validateEvidenceList(body) };
+}
+function validateCorrectionCreation(body) {
+  const title = reqString(body, 'title');
+  const guestName = reqString(body, 'guestName', 120);
+  const hostName = optString(body, 'hostName', 120) || 'Host';
+  const transcript = reqString(body, 'transcript', 20000);
+  return { title, guestName, hostName, transcript, evidence: validateEvidenceList(body) };
 }
 
 // Validates a HAGGLE creation payload. Returns the normalised input
@@ -99,7 +183,7 @@ function validateHaggleCreation(body) {
     throw new Error('Request body must be a JSON object.');
   }
   if (body.workflow !== undefined && body.workflow !== null && body.workflow !== 'HAGGLE') {
-    throw new Error('only HAGGLE creation is supported');
+    throw new Error('only HAGGLE preview is supported — create COURT/CORRECTION cases via POST /api/cases with workflow set');
   }
   for (const f of ['supplier', 'ingredient']) {
     if (typeof body[f] !== 'string' || !body[f].trim()) {
@@ -222,7 +306,7 @@ function applyCorsHeaders(req, res) {
   return origin;
 }
 
-function send(res, status, body, type = 'application/json') {
+function send(res, status, body, type = 'application/json', extraHeaders = {}) {
   const headers = {
     'Content-Type': type,
     'X-Content-Type-Options': 'nosniff',
@@ -235,7 +319,7 @@ function send(res, status, body, type = 'application/json') {
   if (type === 'text/html') {
     headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
   }
-  res.writeHead(status, headers);
+  res.writeHead(status, { ...headers, ...extraHeaders });
   res.end(typeof body === 'string' ? body : JSON.stringify(body, null, 2));
 }
 
@@ -371,28 +455,70 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/api/cases' && req.method === 'POST') {
       const body = await readBody(req);
-      let input;
-      try { input = validateHaggleCreation(body); } catch (e) { return send(res, 400, { error: String(e.message || e) }); }
-      const id = nextHaggleId(data);
-      const evidenceSource = typeof body.evidenceSource === 'string' ? body.evidenceSource.trim() : '';
-      const c = {
-        id, workflow: 'HAGGLE', title: `${input.supplier} ${input.ingredient} price rise`,
-        state: 'DISCUSSION', demo: true,
-        participants: [
-          { name: 'Mara (owner)', role: 'owner', kind: 'human' },
-          { name: 'Negotiation Agent', role: 'negotiator', kind: 'agent' },
-          { name: 'Financial Analyst', role: 'analyst', kind: 'agent' },
-        ],
-        input,
-        switchRoom: `#haggle-${slugify(input.supplier)}-${slugify(input.ingredient)}`,
-        switchRoomId: null,
-        proposals: [], pendingApproval: null, approval: null,
-        audit: [], messages: [],
-        evidence: evidenceSource
-          ? [{ id: 'E1', type: 'source', source: evidenceSource, status: 'Unverified', note: 'Source provided at case creation; not verified.' }]
-          : [],
-      };
-      audit(c, req.session.actor, 'case-created', { supplier: input.supplier, ingredient: input.ingredient });
+      const workflow = body.workflow === undefined || body.workflow === null ? 'HAGGLE' : body.workflow;
+      if (!['HAGGLE', 'COURT', 'CORRECTION'].includes(workflow)) {
+        return send(res, 400, { error: `workflow must be one of: HAGGLE, COURT, CORRECTION.` });
+      }
+      let c;
+      try {
+        if (workflow === 'HAGGLE') {
+          const input = validateHaggleCreation(body);
+          const evidenceSource = typeof body.evidenceSource === 'string' ? body.evidenceSource.trim() : '';
+          c = {
+            id: nextHaggleId(data), workflow, title: `${input.supplier} ${input.ingredient} price rise`,
+            state: 'DISCUSSION', demo: false,
+            participants: [
+              { name: 'Mara (owner)', role: 'owner', kind: 'human' },
+              { name: 'Negotiation Agent', role: 'negotiator', kind: 'agent' },
+              { name: 'Financial Analyst', role: 'analyst', kind: 'agent' },
+            ],
+            input,
+            switchRoom: `#haggle-${slugify(input.supplier)}-${slugify(input.ingredient)}`,
+            switchRoomId: null, proposals: [], pendingApproval: null, approval: null,
+            audit: [], messages: [],
+            evidence: evidenceSource
+              ? [{ id: 'E1', type: 'source', source: evidenceSource, status: 'Unverified', note: 'Source provided at case creation; not verified.' }]
+              : [],
+          };
+          audit(c, req.session.actor, 'case-created', { supplier: input.supplier, ingredient: input.ingredient });
+        } else if (workflow === 'COURT') {
+          const input = validateCourtCreation(body);
+          c = {
+            id: nextCaseId(data, 'CRT'), workflow, title: input.title,
+            state: 'DISCUSSION', demo: false,
+            participants: [
+              ...input.readers.map((name) => ({ name, role: 'taster', kind: 'human' })),
+              { name: 'Facilitator Agent', role: 'facilitator', kind: 'agent' },
+            ],
+            versions: input.versions,
+            readers: input.readers,
+            // Blind coded samples; the mapping stays server-held until
+            // every reader has rated (see publicCaseView).
+            samples: input.versions.map((v, i) => ({ code: `S${i + 1}`, version: v.id })),
+            ratings: [], canonicalVersion: null, canonicalAdoption: null,
+            switchRoom: `#court-${slugify(input.title).slice(0, 40) || 'case'}`,
+            switchRoomId: null, proposals: [], pendingApproval: null, approval: null,
+            audit: [], messages: [], evidence: input.evidence,
+          };
+          audit(c, req.session.actor, 'case-created', { readers: input.readers.length, versions: input.versions.length });
+        } else {
+          const input = validateCorrectionCreation(body);
+          c = {
+            id: nextCaseId(data, 'COR'), workflow, title: input.title,
+            state: 'INVESTIGATING', demo: false,
+            participants: [
+              { name: input.hostName, role: 'host', kind: 'human' },
+              { name: input.guestName, role: 'guest', kind: 'human' },
+              { name: 'Verification Agent', role: 'verifier', kind: 'agent' },
+            ],
+            transcript: input.transcript, claimStatuses: {}, claimChallenges: {},
+            switchRoom: `#correction-${slugify(input.title).slice(0, 40) || 'case'}`,
+            switchRoomId: null, proposals: [], pendingApproval: null, approval: null,
+            audit: [], messages: [], evidence: input.evidence,
+          };
+          audit(c, req.session.actor, 'case-created', { guest: input.guestName });
+        }
+      } catch (e) { return send(res, 400, { error: String(e.message || e) }); }
       data.cases.push(c);
       // Room creation must never fail the case: a room failure is
       // reported as roomError on the 201 response, and the case stands.
@@ -408,10 +534,72 @@ const server = createServer(async (req, res) => {
         }
       } catch (e) { roomError = String(e.message || e); }
       save(data);
-      const analysis = haggleAnalysis(c.input);
-      const out = { ...c, analysis, strategies: haggleStrategies(analysis, c.input) };
+      // COURT creation response must not leak the blind mapping either.
+      const out = { ...publicCaseView(c) };
+      if (c.workflow === 'HAGGLE') {
+        out.analysis = haggleAnalysis(c.input);
+        out.strategies = haggleStrategies(out.analysis, c.input);
+      }
+      if (c.workflow === 'CORRECTION') {
+        const claims = extractClaims(c.transcript);
+        const refs = claimEvidenceRefs(claims, c.evidence || []);
+        out.claims = claims.map((cl) => ({ ...cl, evidence: refs[cl.id] || [] }));
+      }
       if (roomError) out.roomError = roomError;
       return send(res, 201, out);
+    }
+    // --- API: file + verify evidence (all workflows) ---
+    // Evidence used to be seed/creation-only: the Evidence tab was a
+    // read-only bibliography, so the Evidence stage could never
+    // actually be worked. Filing is session-gated (human), starts
+    // Unverified, and verification is a separate audited human act.
+    const evAddMatch = url.pathname.match(/^\/api\/cases\/([\w-]+)\/evidence$/);
+    if (evAddMatch && req.method === 'POST') {
+      const c = getCase(data, evAddMatch[1]);
+      if (!c) return send(res, 404, { error: 'case not found' });
+      const body = await readBody(req);
+      let item;
+      try { item = validateEvidenceItem(body, 0); } catch (e) { return send(res, 400, { error: String(e.message || e).replace('evidence[0].', '').replace('evidence[0]', 'evidence') }); }
+      c.evidence = c.evidence || [];
+      let n = c.evidence.length + 1;
+      while (c.evidence.some((e) => e.id === `E${n}`)) n += 1;
+      const filed = { id: `E${n}`, ...item, filedBy: req.session.actor.name, filedAt: new Date().toISOString() };
+      c.evidence.push(filed);
+      audit(c, req.session.actor, 'evidence-filed', { evidence: filed.id, source: filed.source });
+      save(data);
+      return send(res, 201, filed);
+    }
+    const evVerifyMatch = url.pathname.match(/^\/api\/cases\/([\w-]+)\/evidence\/([\w-]+)\/verify$/);
+    if (evVerifyMatch && req.method === 'POST') {
+      const c = getCase(data, evVerifyMatch[1]);
+      if (!c) return send(res, 404, { error: 'case not found' });
+      const item = (c.evidence || []).find((e) => e.id === evVerifyMatch[2]);
+      if (!item) return send(res, 404, { error: 'evidence not found' });
+      if (item.status !== 'Verified') {
+        item.status = 'Verified';
+        item.verifiedBy = req.session.actor.name;
+        item.verifiedAt = new Date().toISOString();
+        audit(c, req.session.actor, 'evidence-verified', { evidence: item.id });
+        save(data);
+      }
+      return send(res, 200, item);
+    }
+    // --- API: export a case record (JSON download) ---
+    // The audited record a human can keep/share outside the app.
+    // COURT blindness applies exactly as on the detail endpoint.
+    const exportMatch = url.pathname.match(/^\/api\/cases\/([\w-]+)\/export$/);
+    if (exportMatch && req.method === 'GET') {
+      const c = getCase(data, exportMatch[1]);
+      if (!c) return send(res, 404, { error: 'case not found' });
+      const record = {
+        exportedAt: new Date().toISOString(),
+        switchMode: SWITCH_MODE,
+        note: c.demo ? 'Seeded fictional demo case.' : 'User-created case.',
+        case: publicCaseView(c),
+      };
+      return send(res, 200, record, 'application/json', {
+        'Content-Disposition': `attachment; filename="converge-${c.id}.json"`,
+      });
     }
     if (url.pathname === '/api/status' && req.method === 'GET') {
       let switchHealth = stubHealth();

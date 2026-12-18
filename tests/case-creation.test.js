@@ -75,7 +75,7 @@ test('HAGGLE creation: valid payload creates a case with engine analysis + stub 
   assert.equal(c.workflow, 'HAGGLE');
   assert.equal(c.title, 'DairyCo heavy cream price rise');
   assert.equal(c.state, 'DISCUSSION');
-  assert.equal(c.demo, true);
+  assert.equal(c.demo, false, 'user-created cases are not demo data');
   assert.equal(c.switchRoom, '#haggle-dairyco-heavy-cream');
   assert.deepEqual(c.participants.map((p) => p.name), ['Mara (owner)', 'Negotiation Agent', 'Financial Analyst']);
   assert.deepEqual(c.proposals, []);
@@ -137,7 +137,7 @@ test('HAGGLE creation: invalid inputs are rejected with a field-naming 400', asy
     [{ ...validPayload, ingredient: '' }, /ingredient/, 'empty ingredient'],
     [{ ...validPayload, qtyPerServing: 0 }, /qtyPerServing/, 'zero qtyPerServing'],
     [{ ...validPayload, menuPrice: 'not-a-number' }, /menuPrice/, 'non-numeric menuPrice'],
-    [{ ...validPayload, workflow: 'COURT' }, /only HAGGLE/, 'non-HAGGLE workflow'],
+    [{ ...validPayload, workflow: 'BOGUS' }, /workflow must be one of/, 'unknown workflow'],
   ];
   for (const [payload, pattern, label] of cases) {
     const r = await post('/api/cases', payload);
