@@ -16,7 +16,9 @@
   </p>
 </div>
 
-> **Status:** working product, free-hosting ready ([Deploy](#deploy-free-on-render)). All three workflows can be created in the app (New supplier case / New recipe court / New correction case), evidence can be filed and verified in each case, and any case record can be exported as JSON. The three seeded cases are fictional demo data and are labelled as such in the UI; every money figure is computed by the deterministic engine from case inputs, never invented by an LLM. Without a Switch server configured the app runs the labelled **SIMULATED-STUB**; the real Mattermost path is **REAL-SWITCH** (see [Live integration](#live-switch-and-ai-setup)).
+> **Live demo:** https://converge-e9pd.onrender.com (free instance — first load may take ~50s to wake)
+>
+> **Status:** working product, hosted free on Render. All three workflows can be created in the app (New supplier case / New recipe court / New correction case), evidence can be filed and verified in each case, and any case record can be exported as JSON. The three seeded cases are fictional demo data and are labelled as such in the UI; every money figure is computed by the deterministic engine from case inputs, never invented by an LLM. Without a Switch server configured the app runs the labelled **SIMULATED-STUB**; the real Mattermost path is **REAL-SWITCH** (see [Live integration](#live-switch-and-ai-setup)).
 
 ---
 
